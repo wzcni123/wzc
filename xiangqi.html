@@ -599,10 +599,12 @@ if (typeof module !== 'undefined') module.exports = {
     const r = (i / COLS) | 0, c = i % COLS;
     return (ROWS - 1 - r) * COLS + (COLS - 1 - c);
   };
+  // px/py 接收"格子索引"并自行取列/行；vpx/vpy 必须先做索引级翻转再交给它们，
+  // 不能提前取出行列，否则 py 会对行号再做一次除法
   const px = i => MX + (i % COLS) * CELL;
   const py = i => MY + ((i / COLS) | 0) * CELL;
-  const vpx = v => px(view(v) % COLS);
-  const vpy = v => py((view(v) / COLS) | 0);
+  const vpx = m => px(view(m));
+  const vpy = m => py(view(m));
   function pick(mx, my) {
     const rect = cv.getBoundingClientRect();
     const x = (mx - rect.left) * (W / rect.width);
