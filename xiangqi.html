@@ -451,17 +451,18 @@ const PST = {
      2, 2, 0,-10, -8,-10, 0, 2, 2,
      2, 2, 0, -4,-14, -4, 0, 2, 2,
      6, 4, 0,-10,-12,-10, 0, 4, 6],
+  // 棋盘为红在下(7-9 宫)、黑在上(0-2 宫)：帅越靠前越危险，故后退 ranks 才给高分
   [K]: [
-     0, 0, 0,-50,-70,-50, 0, 0, 0,
-     0, 0, 0,-60,-80,-60, 0, 0, 0,
-     0, 0, 0,-65,-90,-65, 0, 0, 0,
-     0, 0, 0,-70,-80,-70, 0, 0, 0,
-     0, 0, 0,-55,-65,-55, 0, 0, 0,
-     0, 0, 0, 15, 10, 15, 0, 0, 0,
-     0, 0, 15, 25, 20, 25, 15, 0, 0,
-     0, 0, 10, 15, 25, 15, 10, 0, 0,
-     0, 0,  5, 10, 10, 10,  5, 0, 0,
-     0, 0,  0,  0,  0,  0,  0, 0, 0]
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0,
+     0, 0, 0,-15,-25,-15,  0, 0, 0,
+     0, 0, 0,-10,-15,-10,  0, 0, 0,
+     0, 0, 0,  0,  0,  0,  0, 0, 0]
 };
 const mirror = i => ((9 - ((i / COLS) | 0)) * COLS) + (i % COLS);
 
@@ -491,12 +492,14 @@ function orderMoves(bd, moves) {
 function quiesce(bd, alpha, beta, side, qd) {
   const all = legalMoves(bd, side);
   if (all.length === 0) return -MATE + (6 - qd);
+  const checked = inCheck(bd, side);
   let stand = side === RED ? evaluate(bd) : -evaluate(bd);
   if (qd <= 0) return stand;
-  if (stand >= beta) return stand;
-  if (stand > alpha) alpha = stand;
-
-  const caps = orderMoves(bd, all.filter(m => bd[m.to] !== 0));
+  if (!checked && stand >= beta) return stand;
+  if (!checked && stand > alpha) alpha = stand;
+  // 被将时必须全面搜索应将，不能只算吃子
+  const list = checked ? all : all.filter(m => bd[m.to] !== 0);
+  const caps = orderMoves(bd, list);
   for (const mv of caps) {
     const moved = bd[mv.from];
     const cap = makeMove(bd, mv);
@@ -585,8 +588,10 @@ if (typeof module !== 'undefined') module.exports = {
     depth: 2,
     flipped: false,
     busy: false,
+    gen: 0,
     sound: true
   };
+  let hintRAF = 0;
 
   /* ---------- 坐标 ---------- */
   const view = i => {
@@ -594,7 +599,6 @@ if (typeof module !== 'undefined') module.exports = {
     const r = (i / COLS) | 0, c = i % COLS;
     return (ROWS - 1 - r) * COLS + (COLS - 1 - c);
   };
-  const toModel = v => view(v);
   const px = i => MX + (i % COLS) * CELL;
   const py = i => MY + ((i / COLS) | 0) * CELL;
   const vpx = v => px(view(v) % COLS);
@@ -783,17 +787,17 @@ if (typeof module !== 'undefined') module.exports = {
   function render() {
     drawBoard();
     drawHighlights();
-    const skip = anim.active ? view(anim.v) : -1;
-    for (let v = 0; v < NCELL; v++) {
-      if (v === skip) continue;
-      if (G.bd[toModel(v)] === 0) continue;
-      drawPiece(toModel(v), vpx(v), vpy(v));
+    // 遍历模型索引：vpx/vpy 接收模型索引并自行做翻转，切勿再套一层 view()
+    const skip = anim.active ? anim.v : -1;
+    for (let m = 0; m < NCELL; m++) {
+      if (m === skip || G.bd[m] === 0) continue;
+      drawPiece(m, vpx(m), vpy(m));
     }
     if (anim.active) {
       const k = Math.min(1, (Date.now() - anim.t0) / anim.dur);
       const e = 1 - Math.pow(1 - k, 3);
       const x = vpx(anim.from) + (vpx(anim.to) - vpx(anim.from)) * e;
-      const y = vpy(anim.from) + (vpy(anim.to) - vpx(anim.from) * 0 - vpy(anim.from)) * e;
+      const y = vpy(anim.from) + (vpy(anim.to) - vpy(anim.from)) * e;
       drawPieceAt(anim.piece, x, y);
       if (k >= 1) anim.active = false; else requestAnimationFrame(render);
     }
@@ -882,7 +886,7 @@ if (typeof module !== 'undefined') module.exports = {
       endGame(mover === RED ? '红方胜' : '黑方胜', '主帅被吃', mover);
       return true;
     }
-    if (suffix === '杀') {
+    if (suffix === '殺') {
       endGame(mover === RED ? '红方胜' : '黑方胜', '绝杀，对手无路可走', mover);
       return true;
     }
@@ -902,11 +906,13 @@ if (typeof module !== 'undefined') module.exports = {
   function maybeAi() {
     if (G.over) return;
     if (G.mode !== 'ai' || G.turn === G.human) return;
+    const gen = G.gen;
     G.busy = true; thinking.classList.add('on');
     setTimeout(() => {
-      const res = bestMove(G.bd, G.turn, G.depth);
+      if (gen !== G.gen) return;   // 期间已开新局/悔棋，作废本次思考
       thinking.classList.remove('on');
       G.busy = false;
+      const res = bestMove(G.bd, G.turn, G.depth);
       if (!res) return;
       applyMove(res.move);
       if (!G.over) maybeAi();
@@ -929,7 +935,7 @@ if (typeof module !== 'undefined') module.exports = {
       G.sel = v; G.hint = null;
       G.legal = legalMoves(G.bd, G.turn).filter(m => m.from === v);
     } else {
-      G.sel = -1; G.legal = [];
+      G.sel = -1; G.legal = []; G.hint = null;
     }
     render();
   });
@@ -942,6 +948,7 @@ if (typeof module !== 'undefined') module.exports = {
   el('againBtn').onclick = () => { mask.classList.remove('on'); reset(); };
   el('undoBtn').onclick = () => {
     if (G.busy || !G.hist.length) return;
+    G.gen++;
     mask.classList.remove('on'); G.over = null;
     const pop = () => {
       const h = G.hist.pop();
@@ -960,15 +967,27 @@ if (typeof module !== 'undefined') module.exports = {
   el('flipBtn').onclick = () => { G.flipped = !G.flipped; render(); };
   el('hintBtn').onclick = () => {
     if (G.over || G.busy) return;
+    const gen = G.gen;
     G.busy = true; thinking.classList.add('on');
     setTimeout(() => {
+      if (gen !== G.gen) return;
+      thinking.classList.remove('on');
+      G.busy = false;
       const res = bestMove(G.bd, G.turn, Math.max(2, G.depth));
-      thinking.classList.remove('on'); G.busy = false;
-      if (res) { G.hint = res.move; G.sel = -1; G.legal = []; render(); }
-      const tick = () => { if (G.hint) { render(); requestAnimationFrame(tick); } };
-      tick();
+      if (!res) return;
+      G.hint = res.move; G.sel = -1; G.legal = [];
+      render(); startHintAnim();
     }, 30);
   };
+  function startHintAnim() {
+    if (hintRAF) return;
+    const tick = () => {
+      if (!G.hint) { hintRAF = 0; return; }
+      render();
+      hintRAF = requestAnimationFrame(tick);
+    };
+    hintRAF = requestAnimationFrame(tick);
+  }
   el('soundBtn').onclick = e => {
     G.sound = !G.sound;
     e.target.textContent = '音效：' + (G.sound ? '开' : '关');
@@ -981,10 +1000,12 @@ if (typeof module !== 'undefined') module.exports = {
   }
 
   function reset() {
+    G.gen++;
     G.bd = initialBoard();
     G.turn = RED; G.hist = []; G.sel = -1; G.legal = [];
     G.over = null; G.hint = null; G.busy = false;
     anim.active = false;
+    thinking.classList.remove('on');
     G.flipped = (G.mode === 'ai' && G.human === BLACK);
     mask.classList.remove('on');
     renderMoves(); updateStatus(); render();
@@ -992,6 +1013,9 @@ if (typeof module !== 'undefined') module.exports = {
   }
 
   document.addEventListener('keydown', e => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'u' || e.key === 'U') el('undoBtn').click();
     if (e.key === 'n' || e.key === 'N') el('newBtn').click();
     if (e.key === 'f' || e.key === 'F') el('flipBtn').click();
